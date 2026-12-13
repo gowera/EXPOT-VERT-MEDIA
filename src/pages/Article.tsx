@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Calendar, Clock, User, Share2, Copy, ArrowLeft, Send, ExternalLink } from 'lucide-react';
-import { fetchPosts, fetchPostBySlug, featuredImage, firstCategory, plain, Post, BLOGGER_URL, ARTICLE_SOURCE_URL } from '@/lib/articles';
+import { fetchPosts, fetchPostBySlug, fetchPostSummaryBySlug, featuredImage, firstCategory, plain, Post, BLOGGER_URL, ARTICLE_SOURCE_URL } from '@/lib/articles';
 import { SITE } from '@/lib/identity';
 
 const relativeTime = (date: string) => {
@@ -112,11 +112,18 @@ const Article = () => {
   const [commentForm, setCommentForm] = useState({ name: '', email: '', message: '' });
   const [fontSize, setFontSize] = useState(18);
 
-  const { data: article, isLoading, error } = useQuery({
+  const { data: articleSummary, isLoading, error } = useQuery({
     queryKey: ['article', slug],
-    queryFn: () => fetchPostBySlug(slug!),
+    queryFn: () => fetchPostSummaryBySlug(slug!),
     enabled: !!slug,
   });
+
+  const { data: fullArticle, error: fullArticleError } = useQuery({
+    queryKey: ['article-content', slug],
+    queryFn: () => fetchPostBySlug(slug!),
+    enabled: !!slug && String(articleSummary?.id).startsWith('blogger-'),
+  });
+  const article = fullArticle ?? articleSummary;
 
   const { data: relatedArticles } = useQuery({
     queryKey: ['related-articles', article?.slug],
@@ -294,43 +301,6 @@ const Article = () => {
             </div>
           </div>
 
-          {article._embedded?.['wp:featuredmedia']?.[0] && (
-            <div className="mb-8 relative">
-              <img src={article._embedded['wp:featuredmedia'][0].source_url} alt={article._embedded['wp:featuredmedia'][0].alt_text || article.title.rendered} className="w-full h-64 md:h-96 object-cover rounded-lg shadow-lg" loading="lazy" decoding="async" fetchPriority="low" />
-              {article._embedded?.['wp:term']?.[0]?.[0] && (
-                <div className="absolute top-4 left-4">
-                  <span className="bg-rtct-green/90 text-white px-3 py-1.5 rounded-lg text-sm font-medium backdrop-blur-sm">
-                    {article._embedded['wp:term'][0][0].name}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-
-          <Card className="mb-8">
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2">
-                  <Share2 className="h-5 w-5 text-gray-600" />
-                  <span className="font-medium text-gray-900">Partager cet article :</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Button size="sm" variant="outline" aria-label="Partager sur Facebook" onClick={() => handleShare('facebook')} className="flex items-center space-x-1">
-                    <FacebookBrandIcon className="h-4 w-4" /><span className="hidden sm:inline">Facebook</span>
-                  </Button>
-                  <Button size="sm" variant="outline" aria-label="Partager sur X" onClick={() => handleShare('twitter')} className="flex items-center space-x-1">
-                    <XBrandIcon className="h-4 w-4" /><span className="hidden sm:inline">X</span>
-                  </Button>
-                  <Button size="sm" variant="outline" aria-label="Partager sur WhatsApp" onClick={() => handleShare('whatsapp')} className="flex items-center space-x-1">
-                    <WhatsAppBrandIcon className="h-4 w-4" /><span className="hidden sm:inline">WhatsApp</span>
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => handleShare('copy')} className="flex items-center space-x-1">
-                    <Copy className="h-4 w-4" /><span className="hidden sm:inline">Copier</span>
-                  </Button>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
         </header>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -338,6 +308,49 @@ const Article = () => {
             <article className="prose prose-lg max-w-none">
               <div className="text-gray-800 leading-relaxed article-content" style={{ fontSize }} dangerouslySetInnerHTML={{ __html: articleBody }} />
             </article>
+            {fullArticleError && (
+              <p className="mt-4 text-sm text-gray-600" role="status">
+                La version complète de cet article est momentanément indisponible. Le résumé reste affiché.
+              </p>
+            )}
+
+            {article._embedded?.['wp:featuredmedia']?.[0] && (
+              <div className="mt-8 mb-8 relative">
+                <img src={article._embedded['wp:featuredmedia'][0].source_url} alt={article._embedded['wp:featuredmedia'][0].alt_text || article.title.rendered} className="w-full h-64 md:h-96 object-cover rounded-lg shadow-lg" loading="lazy" decoding="async" fetchPriority="low" />
+                {article._embedded?.['wp:term']?.[0]?.[0] && (
+                  <div className="absolute top-4 left-4">
+                    <span className="bg-rtct-green/90 text-white px-3 py-1.5 rounded-lg text-sm font-medium backdrop-blur-sm">
+                      {article._embedded['wp:term'][0][0].name}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <Card className="mb-8">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2">
+                    <Share2 className="h-5 w-5 text-gray-600" />
+                    <span className="font-medium text-gray-900">Partager cet article :</span>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <Button size="sm" variant="outline" aria-label="Partager sur Facebook" onClick={() => handleShare('facebook')} className="flex items-center space-x-1">
+                      <FacebookBrandIcon className="h-4 w-4" /><span className="hidden sm:inline">Facebook</span>
+                    </Button>
+                    <Button size="sm" variant="outline" aria-label="Partager sur X" onClick={() => handleShare('twitter')} className="flex items-center space-x-1">
+                      <XBrandIcon className="h-4 w-4" /><span className="hidden sm:inline">X</span>
+                    </Button>
+                    <Button size="sm" variant="outline" aria-label="Partager sur WhatsApp" onClick={() => handleShare('whatsapp')} className="flex items-center space-x-1">
+                      <WhatsAppBrandIcon className="h-4 w-4" /><span className="hidden sm:inline">WhatsApp</span>
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => handleShare('copy')} className="flex items-center space-x-1">
+                      <Copy className="h-4 w-4" /><span className="hidden sm:inline">Copier</span>
+                    </Button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
 
             <Card id="comment-section" className="mt-12">
               <CardContent className="p-6">
