@@ -23,7 +23,7 @@ const ArticleCard = ({ article, large = false, layout = 'card', reverseImage = f
       className={large ? 'absolute inset-0' : layout === 'list' ? 'block w-28 sm:w-40 aspect-[4/3] shrink-0 overflow-hidden' : 'block aspect-[16/9] overflow-hidden'}
     >
       {featuredImage(article) ? (
-        <img src={featuredImage(article)} alt={plain(article.title.rendered)} loading="lazy" className="w-full h-full object-cover" />
+        <img src={featuredImage(article)} alt={plain(article.title.rendered)} loading="lazy" decoding="async" fetchPriority="low" className="w-full h-full object-cover" />
       ) : (
         <div className={`w-full h-full ${layout === 'list' ? 'bg-rtct-green/20' : 'bg-rtct-green-dark'}`} />
       )}
@@ -120,7 +120,7 @@ const Index = () => {
                   {[...rest.slice(0, 8), ...rest.slice(0, 8)].map((article, index) => (
                     <Link key={`${article.id}-${index}`} to={`/article/${article.slug}`} className="flex gap-3 py-3 border-b group">
                       {featuredImage(article) ? (
-                        <img src={featuredImage(article)} alt="" loading="lazy" className="w-20 h-16 rounded object-cover flex-shrink-0" />
+                        <img src={featuredImage(article)} alt="" loading="lazy" decoding="async" fetchPriority="low" className="w-20 h-16 rounded object-cover flex-shrink-0" />
                       ) : (
                         <div className="w-20 h-16 rounded bg-rtct-green-dark flex-shrink-0" />
                       )}

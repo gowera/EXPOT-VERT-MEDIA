@@ -1,8 +1,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3';
-import { Resend } from "npm:resend@2.0.0";
 
-const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
+const resendApiKey = Deno.env.get("RESEND_API_KEY") ?? "";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -194,14 +193,24 @@ const handler = async (req: Request): Promise<Response> => {
     // Send emails to all subscribers
     const emailPromises = subscribers.map(async (subscriber) => {
       try {
-        const emailResponse = await resend.emails.send({
-          from: "Expo Vert Média <newsletter@expovertmedia.net>",
-          to: [subscriber.email],
-          subject: emailSubject,
-          html: emailHtml,
+        if (!resendApiKey) throw new Error('RESEND_API_KEY is not configured');
+        const emailResponse = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendApiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: "Expo Vert Média <newsletter@expovertmedia.net>",
+            to: [subscriber.email],
+            subject: emailSubject,
+            html: emailHtml,
+          }),
         });
-        console.log(`Email sent to ${subscriber.email}:`, emailResponse);
-        return { email: subscriber.email, success: true, id: emailResponse.data?.id };
+        const emailResult = await emailResponse.json();
+        if (!emailResponse.ok) throw new Error(emailResult.message || `Resend ${emailResponse.status}`);
+        console.log(`Email sent to ${subscriber.email}:`, emailResult.id);
+        return { email: subscriber.email, success: true, id: emailResult.id };
       } catch (error) {
         console.error(`Failed to send email to ${subscriber.email}:`, error);
         return { email: subscriber.email, success: false, error: error.message };

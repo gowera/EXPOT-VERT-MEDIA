@@ -3,7 +3,7 @@
 export const BLOGGER_URL = 'https://expovertmedia.blogspot.com';
 export const ARTICLE_SOURCE_URL = 'https://media.expovert.net';
 export const WORDPRESS_PRIMARY = ARTICLE_SOURCE_URL;
-export const WORDPRESS_FALLBACK = 'https://totalementactus.net';
+export const WORDPRESS_FALLBACK = 'https://media.expovert.com';
 
 export interface Term { id: number; name: string; slug: string }
 export interface Post {
@@ -23,10 +23,12 @@ export interface Post {
 }
 export interface Category { id: number; name: string; slug: string; description: string; count: number }
 
+const CACHE_TTL = 5 * 60_000;
+const REQUEST_TIMEOUT = 8_000;
 const hash = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); };
 const slugify = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-function jsonp<T>(url: string, timeout = 10000): Promise<T> {
+function jsonp<T>(url: string, timeout = REQUEST_TIMEOUT): Promise<T> {
   return new Promise((resolve, reject) => {
     const cb = `__evm_cb_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
     const script = document.createElement('script');
@@ -69,24 +71,65 @@ function fromBlogger(e: any): Post {
   };
 }
 
-let bloggerCache: { at: number; posts: Post[]; cats: Category[] } | null = null;
-async function loadBlogger(): Promise<{ posts: Post[]; cats: Category[] }> {
-  if (bloggerCache && Date.now() - bloggerCache.at < 60_000) return bloggerCache;
-  const data: any = await jsonp(`${BLOGGER_URL}/feeds/posts/default?max-results=150`);
-  const entries = data?.feed?.entry || [];
-  if (!entries.length) throw new Error('Aucun article Blogger');
-  const posts = entries.map(fromBlogger);
-  const counts = new Map<string, number>();
-  posts.forEach(p => p._embedded?.['wp:term']?.[0]?.forEach(t => counts.set(t.name, (counts.get(t.name) || 0) + 1)));
-  const cats = [...counts].map(([name, count]) => ({ id: hash(name), name, slug: slugify(name), description: '', count }));
-  bloggerCache = { at: Date.now(), posts, cats };
-  return bloggerCache;
+type BloggerData = { at: number; posts: Post[]; cats: Category[] };
+let bloggerCache: BloggerData | null = null;
+let bloggerRequest: Promise<BloggerData> | null = null;
+const bloggerArticleCache = new Map<string, { at: number; post: Post }>();
+
+// Lists use Blogger's lightweight summary feed. Full article HTML is fetched only
+// when a reader opens it, which keeps the first text render fast.
+async function loadBlogger(): Promise<BloggerData> {
+  if (bloggerCache && Date.now() - bloggerCache.at < CACHE_TTL) return bloggerCache;
+  if (bloggerRequest) return bloggerRequest;
+
+  bloggerRequest = jsonp<any>(`${BLOGGER_URL}/feeds/posts/summary?max-results=150`)
+    .then((data) => {
+      const entries = data?.feed?.entry || [];
+      if (!entries.length) throw new Error('Aucun article Blogger');
+      const posts = entries.map(fromBlogger);
+      const counts = new Map<string, number>();
+      posts.forEach(p => p._embedded?.['wp:term']?.[0]?.forEach(t => counts.set(t.name, (counts.get(t.name) || 0) + 1)));
+      const cats = [...counts].map(([name, count]) => ({ id: hash(name), name, slug: slugify(name), description: '', count }));
+      bloggerCache = { at: Date.now(), posts, cats };
+      return bloggerCache;
+    })
+    .catch((error) => {
+      if (bloggerCache) return bloggerCache;
+      throw error;
+    })
+    .finally(() => { bloggerRequest = null; });
+
+  return bloggerRequest;
+}
+
+async function fetchBloggerArticle(post: Post): Promise<Post> {
+  const cached = bloggerArticleCache.get(post.slug);
+  if (cached && Date.now() - cached.at < CACHE_TTL) return cached.post;
+
+  const postId = String(post.id).replace(/^blogger-/, '');
+  const data: any = await jsonp(`${BLOGGER_URL}/feeds/posts/default/${postId}`);
+  if (!data?.entry) throw new Error('Article Blogger non trouvé');
+  const fullPost = fromBlogger(data.entry);
+  bloggerArticleCache.set(post.slug, { at: Date.now(), post: fullPost });
+  return fullPost;
+}
+
+function wordpressJsonp<T>(base: string, path: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const callback = `__evm_wp_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    const script = document.createElement('script');
+    const cleanup = () => { delete (window as any)[callback]; script.remove(); clearTimeout(timer); };
+    const timer = setTimeout(() => { cleanup(); reject(new Error('WordPress timeout')); }, REQUEST_TIMEOUT);
+    (window as any)[callback] = (data: T) => { cleanup(); resolve(data); };
+    script.onerror = () => { cleanup(); reject(new Error('WordPress indisponible')); };
+    script.src = `${base}/wp-json/wp/v2/${path}${path.includes('?') ? '&' : '?'}_jsonp=${callback}`;
+    document.head.appendChild(script);
+  });
 }
 
 async function wp<T>(base: string, path: string): Promise<T> {
-  const r = await fetch(`${base}/wp-json/wp/v2/${path}`);
-  if (!r.ok) throw new Error(`WordPress ${r.status}`);
-  return r.json();
+  // WordPress's official JSONP mode works even when the host omits CORS headers.
+  return wordpressJsonp<T>(base, path);
 }
 async function wpWithFallback<T>(path: string): Promise<T> {
   try {
@@ -107,13 +150,10 @@ async function fetchWordPressPostsFrom(base: string, limit: number, search: stri
     if (search) path += `&search=${encodeURIComponent(search)}`;
     if (category) path += `&categories=${category}`;
 
-    const response = await fetch(`${base}/wp-json/wp/v2/${path}`);
-    if (!response.ok) throw new Error(`WordPress ${response.status}`);
-    const data: Post[] = await response.json();
-    posts.push(...data);
+    const data = await wordpressJsonp<Post[]>(base, path);
+    posts.push(...data.map(post => ({ ...post, content: post.content || { rendered: '' } })));
 
-    const apiTotalPages = Number(response.headers.get('X-WP-TotalPages'));
-    if (data.length < perPage || (apiTotalPages && page >= apiTotalPages)) break;
+    if (data.length < perPage) break;
   }
 
   return posts.slice(0, limit);
@@ -132,29 +172,17 @@ export interface PostQuery { page?: number; perPage?: number; search?: string; c
 
 export async function fetchPosts({ page = 1, perPage = 12, search = '', category = null }: PostQuery = {}): Promise<Post[]> {
   const limit = page * perPage;
-  const [wordpressResult, bloggerResult] = await Promise.allSettled([
-    fetchWordPressPosts(limit, search, category),
-    loadBlogger(),
-  ]);
-  const posts: Post[] = [];
+  let posts: Post[];
 
-  if (wordpressResult.status === 'fulfilled') {
-    posts.push(...wordpressResult.value);
-  } else {
-    console.warn('WordPress indisponible, affichage des articles Blogger uniquement', wordpressResult.reason);
-  }
-
-  if (bloggerResult.status === 'fulfilled') {
+  try {
+    const blogger = await loadBlogger();
     const query = search.trim().toLowerCase();
-    posts.push(...bloggerResult.value.posts.filter(post =>
+    posts = blogger.posts.filter(post =>
       (!category || post.categories.includes(category)) &&
-      (!query || post.title.rendered.toLowerCase().includes(query) || post.excerpt.rendered.toLowerCase().includes(query))));
-  } else {
-    console.warn('Blogger indisponible, affichage des articles WordPress uniquement', bloggerResult.reason);
-  }
-
-  if (wordpressResult.status === 'rejected' && bloggerResult.status === 'rejected') {
-    throw new Error('Impossible de charger les articles depuis WordPress et Blogger');
+      (!query || post.title.rendered.toLowerCase().includes(query) || post.excerpt.rendered.toLowerCase().includes(query)));
+  } catch (error) {
+    console.warn('Blogger indisponible, bascule vers WordPress', error);
+    posts = await fetchWordPressPosts(limit, search, category);
   }
 
   return posts
@@ -163,12 +191,15 @@ export async function fetchPosts({ page = 1, perPage = 12, search = '', category
 }
 
 export async function fetchPostBySlug(slug: string): Promise<Post> {
+  const cached = bloggerArticleCache.get(slug);
+  if (cached && Date.now() - cached.at < CACHE_TTL) return cached.post;
+
   try {
-    const { posts } = await loadBlogger();
-    const found = posts.find(post => post.slug === slug);
-    if (found) return found;
+    const blogger = await loadBlogger();
+    const summary = blogger.posts.find(post => post.slug === slug);
+    if (summary) return await fetchBloggerArticle(summary);
   } catch (error) {
-    console.warn('Blogger indisponible pour la recherche de cet article', error);
+    console.warn('Blogger indisponible pour cet article, bascule vers WordPress', error);
   }
 
   const path = `posts?slug=${encodeURIComponent(slug)}&_embed`;
@@ -178,39 +209,12 @@ export async function fetchPostBySlug(slug: string): Promise<Post> {
 }
 
 export async function fetchCategories(): Promise<Category[]> {
-  const [wordpressResult, bloggerResult] = await Promise.allSettled([
-    wpWithFallback<Category[]>('categories?per_page=50&hide_empty=true'),
-    loadBlogger(),
-  ]);
-  const categories: Category[] = [];
-
-  if (wordpressResult.status === 'fulfilled') {
-    categories.push(...wordpressResult.value);
-  } else {
-    console.warn('Catégories WordPress indisponibles', wordpressResult.reason);
+  try {
+    return (await loadBlogger()).cats;
+  } catch (error) {
+    console.warn('Catégories Blogger indisponibles, bascule vers WordPress', error);
+    return wpWithFallback<Category[]>('categories?per_page=50&hide_empty=true');
   }
-
-  if (bloggerResult.status === 'fulfilled') {
-    categories.push(...bloggerResult.value.cats);
-  } else {
-    console.warn('Catégories Blogger indisponibles', bloggerResult.reason);
-  }
-
-  if (wordpressResult.status === 'rejected' && bloggerResult.status === 'rejected') {
-    throw new Error('Impossible de charger les catégories');
-  }
-
-  const uniqueCategories = new Map<string, Category>();
-  for (const category of categories) {
-    const key = category.slug.toLowerCase();
-    const existing = uniqueCategories.get(key);
-    if (existing) {
-      existing.count += category.count;
-    } else {
-      uniqueCategories.set(key, { ...category });
-    }
-  }
-  return [...uniqueCategories.values()].sort((a, b) => b.count - a.count);
 }
 
 export const featuredImage = (p: Post) => p._embedded?.['wp:featuredmedia']?.[0]?.source_url;

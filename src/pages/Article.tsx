@@ -97,6 +97,13 @@ const withoutRepeatedLead = (content: string, title: string, imageUrl?: string) 
     break;
   }
 
+  parsed.body.querySelectorAll('img').forEach((image) => {
+    image.setAttribute('loading', 'lazy');
+    image.setAttribute('decoding', 'async');
+    image.setAttribute('fetchpriority', 'low');
+  });
+  parsed.body.querySelectorAll('iframe').forEach((frame) => frame.setAttribute('loading', 'lazy'));
+
   return parsed.body.innerHTML;
 };
 
@@ -289,7 +296,7 @@ const Article = () => {
 
           {article._embedded?.['wp:featuredmedia']?.[0] && (
             <div className="mb-8 relative">
-              <img src={article._embedded['wp:featuredmedia'][0].source_url} alt={article._embedded['wp:featuredmedia'][0].alt_text || article.title.rendered} className="w-full h-64 md:h-96 object-cover rounded-lg shadow-lg" />
+              <img src={article._embedded['wp:featuredmedia'][0].source_url} alt={article._embedded['wp:featuredmedia'][0].alt_text || article.title.rendered} className="w-full h-64 md:h-96 object-cover rounded-lg shadow-lg" loading="lazy" decoding="async" fetchPriority="low" />
               {article._embedded?.['wp:term']?.[0]?.[0] && (
                 <div className="absolute top-4 left-4">
                   <span className="bg-rtct-green/90 text-white px-3 py-1.5 rounded-lg text-sm font-medium backdrop-blur-sm">

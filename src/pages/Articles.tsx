@@ -97,7 +97,7 @@ const Articles = () => {
                 <Card key={article.id} className="hover-lift overflow-hidden">
                   {article._embedded?.['wp:featuredmedia']?.[0] && (
                     <div className="h-48 overflow-hidden relative">
-                      <img src={article._embedded['wp:featuredmedia'][0].source_url} alt={article._embedded['wp:featuredmedia'][0].alt_text || article.title.rendered} className="w-full h-full object-cover hover:scale-105 transition-transform duration-300" loading="lazy" />
+                      <img src={article._embedded['wp:featuredmedia'][0].source_url} alt={article._embedded['wp:featuredmedia'][0].alt_text || article.title.rendered} className="w-full h-full object-cover hover:scale-105 transition-transform duration-300" loading="lazy" decoding="async" fetchPriority="low" />
                       {article._embedded?.['wp:term']?.[0]?.[0] && (
                         <div className="absolute top-3 left-3">
                           <span className="bg-rtct-green/90 text-white px-2 py-1 rounded-md text-xs font-medium backdrop-blur-sm">
